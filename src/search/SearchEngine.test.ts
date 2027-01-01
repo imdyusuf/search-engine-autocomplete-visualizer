@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { DEFAULT_DATASET } from "@/data/dataset";
 import { SearchEngine } from "@/search/SearchEngine";
 import type { SearchItem } from "@/types/search";
 
@@ -42,5 +43,49 @@ describe("SearchEngine", () => {
 
     expect(response.results).toEqual([]);
     expect(response.stats.candidates).toBe(0);
+  });
+
+  it("reproduces the java example on the default dataset", () => {
+    const engine = new SearchEngine(DEFAULT_DATASET);
+    expect(engine.getStatistics().documents).toBe(375);
+    for (const [mode, count, titles] of [
+      ["prefix", 27, ["Java", "JavaScript", "Java Patterns"]],
+      ["exact", 1, ["Java"]],
+      ["keyword", 24, ["Java", "Java Patterns", "Java Fundamentals"]],
+    ] as const) {
+      const response = engine.search("java", mode);
+      expect(response.stats.candidates).toBe(count);
+      expect(response.results.slice(0, 3).map(entry => entry.item.title)).toEqual(titles);
+    }
+  });
+
+  it("compares the same accepted records after inserts and duplicate IDs", () => {
+    const engine = new SearchEngine([...items, items[0]]);
+    engine.add({ ...items[0], id: "java-guide", title: "Jáva Guide" });
+    engine.add({ ...items[1], title: "JavaScript again" });
+    engine.add({ ...items[0], id: "blank", title: "  " });
+
+    const result = engine.benchmark("  JAVÁ ");
+    expect(result?.trieCandidates).toBe(3);
+    expect(result?.preparedCandidates).toBe(3);
+    expect(result?.linearCandidates).toBe(3);
+    expect(engine.getStatistics().documents).toBe(5);
+  });
+
+  it("counts distinct IDs with the same normalized title in all three paths", () => {
+    const engine = new SearchEngine([items[0], { ...items[0], id: "second", title: "JAVA" }]);
+    const result = engine.benchmark("java");
+    expect(result?.trieCandidates).toBe(2);
+    expect(result?.preparedCandidates).toBe(2);
+    expect(result?.linearCandidates).toBe(2);
+  });
+
+  it("skips empty queries and returns zero for missing prefixes", () => {
+    const engine = new SearchEngine(items);
+    expect(engine.benchmark("  ")).toBeNull();
+    const result = engine.benchmark("zebra");
+    expect(result?.trieCandidates).toBe(0);
+    expect(result?.preparedCandidates).toBe(0);
+    expect(result?.linearCandidates).toBe(0);
   });
 });

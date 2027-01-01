@@ -36,7 +36,10 @@ export class SearchEngine {
   private readonly titles = new Map<string, string[]>();
   private readonly categories = new Set<string>();
 
-  public constructor(private readonly items: SearchItem[]) {
+  // Keep the same accepted documents and insertion order for both scan baselines.
+  private readonly scanRows: { id: string; title: string; normalizedTitle: string }[] = [];
+
+  public constructor(items: SearchItem[]) {
     items.forEach((item) => this.add(item));
   }
 
@@ -44,6 +47,7 @@ export class SearchEngine {
     const normalizedTitle = normalizeText(item.title);
     if (!normalizedTitle || this.documents.has(item.id)) return;
     this.documents.set(item.id, item);
+    this.scanRows.push({ id: item.id, title: item.title, normalizedTitle });
     this.categories.add(item.category);
     this.trie.insert(normalizedTitle, item.id);
     this.invertedIndex.addDocument(item.id, [item.title, item.description, item.category, ...item.keywords]);
@@ -83,22 +87,42 @@ export class SearchEngine {
   public benchmark(query: string): BenchmarkResult | null {
     const normalized = normalizeText(query);
     if (!normalized) return null;
-    const repetitions = 7;
-    let trieCandidates = 0;
-    const trieStart = performance.now();
-    for (let run = 0; run < repetitions; run += 1) {
-      const lookup = this.trie.lookup(normalized);
-      trieCandidates = lookup.found && lookup.node ? this.trie.collect(lookup.node).ids.length : 0;
-    }
-    const trieMs = (performance.now() - trieStart) / repetitions;
 
-    let linearCandidates = 0;
-    const linearStart = performance.now();
-    for (let run = 0; run < repetitions; run += 1) {
-      linearCandidates = this.items.filter((item) => normalizeText(item.title).startsWith(normalized)).length;
-    }
-    const linearMs = (performance.now() - linearStart) / repetitions;
-    return { trieMs, linearMs, trieCandidates, linearCandidates };
+    // Materialize matching IDs for every method. Ranking and rendering are excluded.
+    const measure = (collect: () => string[]) => {
+      const repetitions = 7;
+      collect(); // Warm up each path before timing.
+      const start = performance.now();
+      let candidates = 0;
+      for (let run = 0; run < repetitions; run += 1) {
+        candidates = collect().length;
+      }
+      return { ms: (performance.now() - start) / repetitions, candidates };
+    };
+
+    const scan = (prepared: boolean) => {
+      const ids: string[] = [];
+      for (const row of this.scanRows) {
+        const title = prepared ? row.normalizedTitle : normalizeText(row.title);
+        if (title.startsWith(normalized)) ids.push(row.id);
+      }
+      return ids;
+    };
+
+    const trie = measure(() => {
+      const lookup = this.trie.lookup(normalized);
+      return lookup.node ? this.trie.collect(lookup.node).ids : [];
+    });
+    const prepared = measure(() => scan(true));
+    const linear = measure(() => scan(false));
+    return {
+      trieMs: trie.ms,
+      trieCandidates: trie.candidates,
+      preparedMs: prepared.ms,
+      preparedCandidates: prepared.candidates,
+      linearMs: linear.ms,
+      linearCandidates: linear.candidates,
+    };
   }
 
   private performSearch(query: string, mode: SearchMode, topK: number): SearchResponse {

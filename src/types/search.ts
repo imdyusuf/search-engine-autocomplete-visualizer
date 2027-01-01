@@ -72,8 +72,10 @@ export interface TrieVisualNode {
 
 export interface BenchmarkResult {
   trieMs: number;
+  preparedMs: number;
   linearMs: number;
   trieCandidates: number;
+  preparedCandidates: number;
   linearCandidates: number;
 }
 
